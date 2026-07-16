@@ -44,11 +44,21 @@ def test_chunk_text_hard_splits_a_single_oversized_token():
     assert [len(chunk) for chunk in chunks] == [40, 40, 1]
 
 
-def test_instructions_include_tone_and_pronunciations():
+def test_instructions_include_expressive_context_pace_and_pronunciations():
     result = build_voice_instructions(
-        "Warm and encouraging", [{"term": "WCAG", "pronunciation": "W-C-A-G"}]
+        "Warm and encouraging",
+        [{"term": "WCAG", "pronunciation": "W-C-A-G"}],
+        speed=0.9,
+        project_direction="Teach adult learners.",
+        performance_direction="Show genuine excitement without sounding promotional.",
+        position=2,
+        total_blocks=4,
     )
-    assert "warm and encouraging" in result
+    assert "genuinely interested" in result
+    assert "slightly relaxed pace" in result
+    assert "Project context: Teach adult learners." in result
+    assert "block 2 of 4" in result
+    assert "genuine excitement" in result
     assert 'WCAG: pronounce as "W-C-A-G"' in result
 
 
@@ -58,6 +68,38 @@ def test_fingerprints_change_for_generation_and_assembly_inputs():
     block["pace"] = 1.1
     second = block_fingerprint(block, "coral", [])
     assert first != second
+
+    contextual = block_fingerprint(
+        block,
+        "coral",
+        [],
+        project_direction="Speak to new managers.",
+        position=1,
+        total_blocks=2,
+    )
+    assert contextual != second
+    contextual_neighbor = block_fingerprint(
+        block,
+        "coral",
+        [],
+        project_direction="Speak to new managers.",
+        generation_context="previous:Welcome\nnext:Summary",
+        position=1,
+        total_blocks=2,
+    )
+    assert contextual_neighbor != contextual
+    block["performance_direction"] = "Emphasize the final sentence."
+    assert (
+        block_fingerprint(
+            block,
+            "coral",
+            [],
+            project_direction="Speak to new managers.",
+            position=1,
+            total_blocks=2,
+        )
+        != contextual
+    )
 
     block["generated_fingerprint"] = second
     final_one = final_fingerprint([block])

@@ -28,16 +28,17 @@ def assemble_voiceover(parts: list[tuple[bytes, float]]) -> bytes:
         with tempfile.TemporaryDirectory(prefix="voiceover-") as temp_dir:
             root = Path(temp_dir)
             command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
-            input_labels: list[str] = []
+            inputs: list[tuple[int, int | None]] = []
             input_index = 0
 
             for position, (audio_bytes, pause_seconds) in enumerate(parts):
                 audio_path = root / f"block-{position}.mp3"
                 audio_path.write_bytes(audio_bytes)
                 command.extend(["-i", str(audio_path)])
-                input_labels.append(f"[{input_index}:a]")
+                audio_input = input_index
                 input_index += 1
 
+                silence_input = None
                 if pause_seconds > 0 and position < len(parts) - 1:
                     command.extend(
                         [
@@ -49,20 +50,43 @@ def assemble_voiceover(parts: list[tuple[bytes, float]]) -> bytes:
                             "anullsrc=r=44100:cl=stereo",
                         ]
                     )
-                    input_labels.append(f"[{input_index}:a]")
+                    silence_input = input_index
                     input_index += 1
+                inputs.append((audio_input, silence_input))
 
-            normalized_labels = []
             filter_steps = []
-            for index, label in enumerate(input_labels):
-                normalized = f"a{index}"
+            segment_labels = []
+            for index, (audio_input, silence_input) in enumerate(inputs):
+                block_label = f"block{index}"
                 filter_steps.append(
-                    f"{label}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[{normalized}]"
+                    f"[{audio_input}:a]aresample=44100,"
+                    "aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                    f"loudnorm=I=-16:TP=-1.5:LRA=7[{block_label}]"
                 )
-                normalized_labels.append(f"[{normalized}]")
-            filter_steps.append(
-                f"{''.join(normalized_labels)}concat=n={len(normalized_labels)}:v=0:a=1[out]"
-            )
+                segment_label = f"segment{index}"
+                if silence_input is not None:
+                    pause_label = f"pause{index}"
+                    filter_steps.append(
+                        f"[{silence_input}:a]aresample=44100,"
+                        "aformat=sample_fmts=fltp:channel_layouts=stereo"
+                        f"[{pause_label}]"
+                    )
+                    filter_steps.append(
+                        f"[{block_label}][{pause_label}]concat=n=2:v=0:a=1[{segment_label}]"
+                    )
+                else:
+                    filter_steps.append(f"[{block_label}]anull[{segment_label}]")
+                segment_labels.append(segment_label)
+
+            current_label = segment_labels[0]
+            for index, next_label in enumerate(segment_labels[1:], start=1):
+                joined_label = f"join{index}"
+                filter_steps.append(
+                    f"[{current_label}][{next_label}]"
+                    f"acrossfade=d=0.02:c1=tri:c2=tri[{joined_label}]"
+                )
+                current_label = joined_label
+            filter_steps.append(f"[{current_label}]anull[out]")
 
             output_path = root / "voiceover.mp3"
             command.extend(

@@ -1,9 +1,31 @@
 import shutil
 import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from voiceover.audio import assemble_voiceover
+
+
+def test_assemble_voiceover_builds_normalized_crossfade_filter(monkeypatch):
+    captured: dict[str, list[str]] = {}
+
+    monkeypatch.setattr(shutil, "which", lambda _: "ffmpeg")
+
+    def fake_run(command, **_kwargs):
+        captured["command"] = command
+        Path(command[-1]).write_bytes(b"assembled audio")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result = assemble_voiceover([(b"first", 0.5), (b"second", 0.0)])
+    filter_value = captured["command"][captured["command"].index("-filter_complex") + 1]
+
+    assert result == b"assembled audio"
+    assert "loudnorm=I=-16:TP=-1.5:LRA=7" in filter_value
+    assert "acrossfade=d=0.02:c1=tri:c2=tri" in filter_value
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is not installed")
